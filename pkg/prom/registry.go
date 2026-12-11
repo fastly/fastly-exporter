@@ -69,6 +69,10 @@ func NewRegistry(version, namespace, rtSubsystemDeprecated string, metricNameFil
 // its current service name. When set, `/metrics?target=<service name>` returns
 // metrics for every service whose name matches exactly, as long as the target
 // doesn't match a service ID.
+//
+// The lookup is called while the Registry's internal lock is held, once per
+// registered service. It must be fast and must not call back into the
+// Registry (e.g. MetricsFor), or it will deadlock.
 func (r *Registry) SetServiceNameLookup(lookup func(serviceID string) (name string, found bool)) {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
