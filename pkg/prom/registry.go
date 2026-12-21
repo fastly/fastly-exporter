@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Registry collects Prometheus metrics on a per-service basis.
@@ -86,6 +87,14 @@ func (r *Registry) SetServiceNameLookup(lookup func(serviceID string) (name stri
 type metricsRegistry struct {
 	metrics  *Metrics
 	registry *prometheus.Registry
+}
+
+// Gather takes a consistent snapshot of this service without holding the
+// registry-wide lock or blocking updates while the HTTP response is written.
+func (mr *metricsRegistry) Gather() ([]*dto.MetricFamily, error) {
+	mr.metrics.realtimeMu.RLock()
+	defer mr.metrics.realtimeMu.RUnlock()
+	return mr.registry.Gather()
 }
 
 // MetricsFor returns a set of Prometheus metrics for a specific service, with
@@ -201,14 +210,14 @@ func (r *Registry) servicesGathererFor(target string) prometheus.Gatherer {
 	// Empty target means all services.
 	if target == "" {
 		for _, mr := range r.byServiceID {
-			gatherers = append(gatherers, mr.registry)
+			gatherers = append(gatherers, mr)
 		}
 		return gatherers
 	}
 
 	// A service ID match takes precedence.
 	if mr, ok := r.byServiceID[target]; ok {
-		return append(gatherers, mr.registry)
+		return append(gatherers, mr)
 	}
 
 	// Otherwise, treat the target as a service name. Service names aren't
@@ -216,7 +225,7 @@ func (r *Registry) servicesGathererFor(target string) prometheus.Gatherer {
 	if r.serviceNameLookup != nil {
 		for serviceID, mr := range r.byServiceID {
 			if name, found := r.serviceNameLookup(serviceID); found && name == target {
-				gatherers = append(gatherers, mr.registry)
+				gatherers = append(gatherers, mr)
 			}
 		}
 	}
