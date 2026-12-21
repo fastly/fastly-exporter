@@ -2,6 +2,7 @@ package prom
 
 import (
 	"regexp"
+	"sync"
 
 	"github.com/fastly/fastly-exporter/pkg/domain"
 	"github.com/fastly/fastly-exporter/pkg/filter"
@@ -14,11 +15,21 @@ import (
 // Metrics is the top-level collection of Prometheus metrics provided by the
 // exporter. Not all metrics may be updated, based on e.g. filter rules.
 type Metrics struct {
+	realtimeMu sync.RWMutex
+
 	ServiceInfo            *prometheus.GaugeVec
 	LastSuccessfulResponse *prometheus.GaugeVec
 	Realtime               *realtime.Metrics
 	Origin                 *origin.Metrics
 	Domain                 *domain.Metrics
+}
+
+// ProcessRealtime applies one API response atomically with respect to scrapes
+// of this service. Fetching and decoding the response happen outside the lock.
+func (m *Metrics) ProcessRealtime(response *realtime.Response, serviceID, name, version string, aggregateOnly bool) {
+	m.realtimeMu.Lock()
+	defer m.realtimeMu.Unlock()
+	realtime.Process(response, serviceID, name, version, m.Realtime, aggregateOnly)
 }
 
 // NewMetrics returns a fresh Metrics with the provided parameters.

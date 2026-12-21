@@ -3,6 +3,9 @@ package rt_test
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +16,71 @@ import (
 	"github.com/fastly/fastly-exporter/pkg/rt"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+func TestScrapeDuringRealtimeResponse(t *testing.T) {
+	var f filter.Filter
+	if err := f.Allow(`^fastly_rt_(hits|requests)_total$`); err != nil {
+		t.Fatal(err)
+	}
+	registry := prom.NewRegistry("dev", "fastly", "rt", f)
+	metrics := registry.MetricsFor("AAA")
+
+	// Pause between updating hits and requests without adding a hook to Process.
+	paused, resume := make(chan struct{}), make(chan struct{})
+	pause := sync.OnceFunc(func() {
+		close(paused)
+		<-resume
+	})
+	metrics.Realtime.MissesTotal = prometheus.V2.NewCounterVec(prometheus.CounterVecOpts{
+		CounterOpts: prometheus.CounterOpts{Name: "pause"},
+		VariableLabels: prometheus.ConstrainedLabels{
+			{Name: "service_id"},
+			{Name: "service_name"},
+			{Name: "datacenter", Constraint: func(s string) string {
+				pause()
+				return s
+			}},
+		},
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := newMockRealtimeClient(`{"Data":[{"datacenter":{"NYC":{"hits":1,"requests":1}}}]}`, `{}`)
+	subscriber := rt.NewSubscriber(client, "unused", "AAA", metrics, rt.WithPostprocess(cancel))
+	done := make(chan error, 1)
+	go func() { done <- subscriber.RunRealtime(ctx) }()
+	select {
+	case <-paused:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("subscriber did not reach the pause")
+	}
+
+	scraped := make(chan string, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		registry.ServeHTTP(w, httptest.NewRequest("GET", "/metrics?target=AAA", nil))
+		scraped <- w.Body.String()
+	}()
+
+	select {
+	case body := <-scraped:
+		close(resume)
+		t.Errorf("scrape returned mid-response: %s", body)
+	case <-time.After(50 * time.Millisecond):
+		close(resume)
+		body := <-scraped
+		for _, metric := range []string{"hits", "requests"} {
+			want := "fastly_rt_" + metric + `_total{datacenter="NYC",service_id="AAA",service_name="AAA"} 1`
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q in %s", want, body)
+			}
+		}
+	}
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
 
 func TestRTSubscriberFixture(t *testing.T) {
 	var (
