@@ -47,7 +47,7 @@ func NewDatacenterCache(client HTTPClient, token string, enabled bool) *Datacent
 	}
 }
 
-// Refresh the cache with metadata retreived from the Fastly API.
+// Refresh the cache with metadata retrieved from the Fastly API.
 func (c *DatacenterCache) Refresh(ctx context.Context) error {
 	if !c.enabled {
 		return nil
