@@ -71,7 +71,7 @@ func NewCertificateCache(client HTTPClient, token string, enabled bool, logger l
 	}
 }
 
-// Refresh the cache with metadata retreived from the Fastly API.
+// Refresh the cache with metadata retrieved from the Fastly API.
 func (c *CertificateCache) Refresh(ctx context.Context) error {
 	if !c.enabled {
 		return nil

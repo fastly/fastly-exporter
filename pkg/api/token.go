@@ -39,7 +39,7 @@ func (t *TokenRecorder) Gatherer(namespace, subsystem string) (prometheus.Gather
 	return registry, nil
 }
 
-// Set retreives token metadata from the Fastly API and sets the gauge metric
+// Set retrieves token metadata from the Fastly API and sets the gauge metric
 func (t *TokenRecorder) Set(ctx context.Context) error {
 	token, err := t.getToken(ctx)
 	if err != nil {
